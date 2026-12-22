@@ -1,0 +1,53 @@
+import { createServer } from 'node:http';
+
+const PATCH = [
+  '@@ -1,4 +1,5 @@ function total(items) {',
+  ' function total(items) {',
+  '-  let sum = 0',
+  '+  let sum = 0;',
+  '+  // add <b>everything</b>',
+  '   return sum;',
+  ' }',
+  '@@ -20,2 +21,2 @@',
+  ' const a = 1;',
+  '-const b = 2;',
+  '+const b = 3;',
+  '\\ No newline at end of file',
+].join('\n');
+
+/** Stands in for api.github.com so tests never post anywhere real. */
+export async function startFakeGitHub() {
+  const state = {
+    reviews: [],
+    failReview: null,
+    pull: {
+      html_url: 'https://github.com/octo/demo/pull/7', title: 'Fix totals', body: 'Fixes `total`.', user: { login: 'someone' },
+      state: 'open', merged: false, draft: false, base: { ref: 'main' }, head: { ref: 'fix', sha: 'sha1' },
+      additions: 3, deletions: 2, changed_files: 2,
+    },
+    files: [
+      { filename: 'src/total.js', status: 'modified', additions: 3, deletions: 2, patch: PATCH },
+      { filename: 'logo.png', status: 'added', additions: 0, deletions: 0 },
+    ],
+  };
+  const server = createServer(async (req, res) => {
+    const send = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
+    const { pathname, searchParams } = new URL(req.url, 'http://x');
+    if (pathname === '/user') return send(200, { login: 'reviewer' });
+    if (pathname === '/repos/octo/demo/pulls/7') return send(200, state.pull);
+    if (pathname === '/repos/octo/demo/pulls/7/files') {
+      const page = Number(searchParams.get('page'));
+      return send(200, state.files.slice((page - 1) * 100, page * 100));
+    }
+    if (pathname === '/repos/octo/demo/pulls/7/reviews' && req.method === 'POST') {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      if (state.failReview) return send(422, state.failReview);
+      state.reviews.push(JSON.parse(raw));
+      return send(200, { html_url: 'https://github.com/octo/demo/pull/7#pullrequestreview-1' });
+    }
+    send(404, { message: 'Not Found' });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { state, url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
+}

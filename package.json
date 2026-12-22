@@ -1,0 +1,12 @@
+{
+  "name": "ai-review-playground",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Review AI-drafted PR comments locally before they reach GitHub.",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test 'test/*.test.js'"
+  }
+}
