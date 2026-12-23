@@ -17,7 +17,7 @@ For AI reviews you need [Claude Code](https://claude.com/claude-code), signed in
 ## Use
 
 1. Paste a PR link and open it.
-2. Click **Review with Claude**. The menu next to it picks the model and how much reasoning it uses, and your browser remembers the choice. Drafts show up in the page as Claude finds them, and you can stop it at any time.
+2. Click **Review with Claude**. The menu next to it picks the model (the latest of its kind, or an exact version) and how much reasoning it uses, and your browser remembers the choice. Drafts show up in the page as Claude finds them, and you can stop it at any time.
 3. Go through the drafts: `n` / `p` next and previous, `a` approve, `x` reject, `e` edit. Click a line number to write your own comment, and shift-click another to cover a range.
 4. **Submit to GitHub** posts the approved comments as one review, then deletes the session.
 

@@ -531,8 +531,14 @@ const hasUnsavedText = () => [...document.querySelectorAll('.editor textarea')].
 
 // ---------- header actions ----------
 
-const EFFORT_NAMES = { xhigh: 'Extra high' };
-const optionName = (value) => EFFORT_NAMES[value] ?? value[0].toUpperCase() + value.slice(1);
+const capitalize = (text) => text[0].toUpperCase() + text.slice(1);
+const effortName = (effort) => (effort === 'xhigh' ? 'Extra high' : capitalize(effort));
+
+/** 'claude-opus-5-6' -> 'Opus 5.6', and the alias 'opus' -> 'Opus (latest)'. */
+function modelName(model) {
+  const [kind, ...version] = model.replace(/^claude-/, '').split('-');
+  return `${capitalize(kind)} ${version.join('.') || '(latest)'}`;
+}
 
 /** The menu next to "Review with Claude". Choices are remembered in this browser; '' leaves it to Claude Code. */
 function createClaudeOptions() {
@@ -567,9 +573,9 @@ function createClaudeOptions() {
     button, menu,
     choice: () => ({ model: model.value, effort: effort.value }),
     fill({ models = [], efforts = [] }) {
-      for (const [el, values] of [[model, models], [effort, efforts]]) {
+      for (const [el, values, name] of [[model, models, modelName], [effort, efforts, effortName]]) {
         if (el.options.length > 1) continue;
-        el.append(...values.map((value) => h('option', { value }, optionName(value))));
+        el.append(...values.map((value) => h('option', { value }, name(value))));
         const saved = localStorage.getItem(el.id);
         if (values.includes(saved)) el.value = saved;
       }
