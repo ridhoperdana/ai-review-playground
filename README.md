@@ -23,6 +23,20 @@ For AI reviews you need [Claude Code](https://claude.com/claude-code), signed in
 
 Drafts you reject or never decide on are not posted.
 
+## Your own review rules
+
+To tell the agent what to look for, create a `rules.md` in this folder. It is optional, and git ignores it.
+
+```md
+- Flag any new endpoint without a permission check.
+- Don't comment on test files.
+- Keep each comment under three sentences.
+```
+
+It is added to the prompt for Claude and for agents using the API, on every PR you review. Changes apply from the next review, with no restart. Where your rules disagree with the app's defaults, such as skipping nitpicks, yours win.
+
+Only the file in this folder counts. A `rules.md` inside the PR's repository is never used as rules, because the text of a PR can't be trusted.
+
 ## How Claude is connected
 
 The app starts your installed `claude` in the background and gives it the diff. It is a much smaller take on [claude-agent-acp](https://github.com/agentclientprotocol/claude-agent-acp), with no SDK or other dependencies.

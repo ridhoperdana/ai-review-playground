@@ -51,5 +51,5 @@ if (mode === 'hang') {
   await tool('add_comments', { comments: [{ path: 'src/total.js', line: 2, body: 'from claude', status: 'approved' }] });
   const reads = [];
   for (const path of ['src/total.js', '', '../../other/contents/secret', 'nope.js']) reads.push((await tool('read_file', { path })).content[0].text);
-  finish(JSON.stringify({ sawDiff: prompt.includes('RIGHT     2 +   let sum = 0;'), bad, reads, tools: args[args.indexOf('--tools') + 1] }));
+  finish(JSON.stringify({ prompt, sawDiff: prompt.includes('RIGHT     2 +   let sum = 0;'), bad, reads, tools: args[args.indexOf('--tools') + 1] }));
 }
