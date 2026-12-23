@@ -223,8 +223,9 @@ test('Claude runs with the model and effort you pick, or its own defaults', asyn
     const run = await claudeRun(id, (r) => r.state !== 'running');
     assert.deepEqual(JSON.parse(run.message).choice, expected);
   }
-  assert.equal((await start({ model: '--help' })).status, 400);
-  assert.equal((await start({ effort: 'huge' })).status, 400);
+  for (const bad of [{ model: '--help' }, { effort: 'huge' }, { model: false }, { effort: 0 }, { model: null }]) {
+    assert.equal((await start(bad)).status, 400, JSON.stringify(bad));
+  }
 });
 
 test('rules.md is optional, and is sent to Claude and other agents as it is now', async () => {

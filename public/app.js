@@ -540,11 +540,17 @@ function modelName(model) {
   return `${capitalize(kind)} ${version.join('.') || '(latest)'}`;
 }
 
+/** Browsers can block storage. Then choices still work, but are not remembered. */
+const remembered = {
+  get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+  set(key, value) { try { localStorage.setItem(key, value); } catch { /* not remembered */ } },
+};
+
 /** The menu next to "Review with Claude". Choices are remembered in this browser; '' leaves it to Claude Code. */
 function createClaudeOptions() {
   const select = (name) => h('select', {
     id: `claude-${name}`,
-    onchange: (e) => { localStorage.setItem(`claude-${name}`, e.target.value); label(); },
+    onchange: (e) => { remembered.set(`claude-${name}`, e.target.value); label(); },
   }, h('option', { value: '' }, 'Default'));
   const model = select('model');
   const effort = select('effort');
@@ -576,7 +582,7 @@ function createClaudeOptions() {
       for (const [el, values, name] of [[model, models, modelName], [effort, efforts, effortName]]) {
         if (el.options.length > 1) continue;
         el.append(...values.map((value) => h('option', { value }, name(value))));
-        const saved = localStorage.getItem(el.id);
+        const saved = remembered.get(el.id);
         if (values.includes(saved)) el.value = saved;
       }
       label();
@@ -602,6 +608,7 @@ function drawClaude() {
   claudeButton.textContent = running ? 'Stop Claude' : 'Review with Claude';
   claudeButton.disabled = Boolean(claudeBusy || (!running && (!claude || claude.problem)));
   claudeOptions.button.disabled = running || claudeButton.disabled;
+  if (claudeOptions.button.disabled) claudeOptions.menu.hidePopover();
 
   const drafts = run && plural(run.added, 'draft');
   let kind = 'ready';
@@ -718,7 +725,7 @@ addEventListener('popstate', () => route());
 addEventListener('beforeunload', (e) => { if (hasUnsavedText()) e.preventDefault(); });
 
 addEventListener('keydown', (e) => {
-  if (!review || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
+  if (!review || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open], :popover-open')) return;
   if (e.target.closest('input, textarea, select')) return;
   const current = review.comments.find((c) => c.id === review.currentId);
   const card = current && review.cards.get(current.id);
