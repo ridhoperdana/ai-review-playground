@@ -81,7 +81,7 @@ Only the file in this folder counts. A `rules.md` inside the PR's repository is 
 
 ## How Claude is connected
 
-The app starts your installed `claude` in the background and gives it the diff. It is a much smaller take on [claude-agent-acp](https://github.com/agentclientprotocol/claude-agent-acp), with no SDK or other dependencies.
+The app starts your installed `claude` in the background and gives it the diff.
 
 - Claude gets two tools, served by this app over MCP: add draft comments, and read files from the PR's repository on GitHub. It has no shell, web or access to your files, because the text of a PR can't be trusted.
 - It uses your Claude Code login and `~/.claude/CLAUDE.md`, and your default model and reasoning unless you pick others. Reviews count towards your usual Claude usage. Your hooks, skills and other MCP servers are off.
