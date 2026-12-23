@@ -1,33 +1,73 @@
 # AI review playground
 
-A local page where AI agents draft comments on a GitHub PR and you decide which ones get posted.
+**Let AI draft the code review. You decide what gets posted.**
 
-![Review page after Claude added its drafts, with one comment already approved](docs/screenshot.png)
+AI is quick at finding problems in a pull request. But its comments go out under your name, and some of them will be wrong, off-topic or badly put. AI review playground gives you a place to check them first: the drafts appear next to the code on a page on your own machine, you approve, edit or reject each one, and only the ones you approve reach GitHub.
 
-## Start
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+  <img src="docs/screenshot.png" alt="Review page with two comments Claude drafted next to the code: one approved, one waiting for a decision">
+</picture>
+
+**[Get started](#get-started)** · [How it works](#how-it-works) · [Your own rules](#your-own-review-rules) · [Security](#how-claude-is-connected) · [Agent API](#agent-api)
+
+## Why use it
+
+- **Your teammates only see comments you stand behind.** Drafts you reject or never decide on are not posted.
+- **Review at keyboard speed.** Jump between drafts, approve, reject and edit with single keys, right next to the code.
+- **Use the AI you already have.** Run Claude Code with one click, or bring any agent that can run `curl` on your machine.
+- **It checks what your team cares about.** Put your standards in a `rules.md` and they go to the AI with every review.
+- **It is careful with untrusted code.** When you review with Claude in the app, Claude can only read the PR's repository and add drafts. It has no shell, no web and no access to your files.
+- **Easy on the eyes.** Syntax highlighting, and a light and dark look that follows your system.
+- **Nothing to install but Node.** No npm packages, no build step, no extra account.
+
+## Get started
+
+You need Node 22.13 or newer, and a GitHub login: either the [GitHub CLI](https://cli.github.com) (`gh auth login`) or a `GITHUB_TOKEN`.
 
 ```sh
+git clone https://github.com/ridhoperdana/ai-review-playground.git
+cd ai-review-playground
 npm start        # http://localhost:4777
 ```
 
-Needs Node 22.13 or newer. There is nothing else to install. It uses your `gh` login (`gh auth login`), or `GITHUB_TOKEN` if that is set.
+Open the page, paste a PR link, and start your first review.
 
-To review with Claude inside the app you need [Claude Code](https://claude.com/claude-code), signed in (`claude auth login`). The app finds it on its own. Set `CLAUDE_CODE_EXECUTABLE` if it is somewhere unusual (on Windows, point it at `claude.exe`, not `claude.cmd`).
+To review with Claude inside the app you also need [Claude Code](https://claude.com/claude-code), signed in (`claude auth login`). The app finds it on its own. Set `CLAUDE_CODE_EXECUTABLE` if it is somewhere unusual (on Windows, point it at `claude.exe`, not `claude.cmd`).
 
-## Use
+## How it works
 
-1. Choose who reviews under **Review with**, then paste a PR link and open it. Your browser remembers the choice, and it applies to every review you open.
-2. Start the review:
+1. **Open a PR.** Choose who reviews under **Review with**, then paste the PR link. Your browser remembers the choice, and it applies to every review you open.
+
+   ![Start page with a field for the PR link, the reviewer menu and two open reviews](docs/open-pr.png)
+
+2. **Let the AI draft.**
    - **Claude Code, directly in this app**: click **Review with Claude**. The menu next to it picks the model (the latest of its kind, or an exact version) and how much reasoning it uses, and your browser remembers the choice. Drafts show up in the page as Claude finds them, and you can stop it at any time.
-   - **External agent, using a copied prompt**: click **Copy prompt** and paste it into any agent that can run `curl` on this machine. Its drafts show up in the page within a few seconds.
-3. Go through the drafts: `n` / `p` next and previous, `a` approve, `x` reject, `e` edit. Click a line number to write your own comment, and shift-click another to cover a range.
-4. **Submit to GitHub** posts the approved comments as one review, then deletes the session.
 
-Drafts you reject or never decide on are not posted.
+     ![Menu for choosing the Claude model and how much reasoning it uses](docs/choose-model.png)
+
+     ![Claude reviewing a PR, with its progress shown above the diff](docs/reviewing.png)
+
+   - **External agent, using a copied prompt**: click **Copy prompt** and paste it into any agent that can run `curl` on this machine. Its drafts show up in the page within a few seconds.
+
+3. **Make the calls.** Go through the drafts with the keys below. Click a line number to write your own comment, and shift-click another to cover a range.
+
+   ![Writing your own comment on two lines of the diff](docs/own-comment.png)
+
+4. **Submit to GitHub.** Choose to comment, approve or request changes. The approved comments are posted as one review, and the session is deleted.
+
+   ![Submit dialog with a summary, a choice of verdict and a warning about undecided drafts](docs/submit.png)
+
+| Key | Action |
+| --- | --- |
+| `n` / `p` | Next / previous draft |
+| `a` | Approve |
+| `x` | Reject |
+| `e` | Edit |
 
 ## Your own review rules
 
-To tell the agent what to look for, create a `rules.md` in this folder. It is optional, and git ignores it.
+Every team has its own idea of a good review. To tell the agent yours, create a `rules.md` in this folder. It is optional, and git ignores it.
 
 ```md
 - Flag any new endpoint without a permission check.
@@ -41,10 +81,11 @@ Only the file in this folder counts. A `rules.md` inside the PR's repository is 
 
 ## How Claude is connected
 
-The app starts your installed `claude` in the background and gives it the diff. It is a much smaller take on [claude-agent-acp](https://github.com/agentclientprotocol/claude-agent-acp), with no SDK or other dependencies.
+The app starts your installed `claude` in the background and gives it the diff.
 
 - Claude gets two tools, served by this app over MCP: add draft comments, and read files from the PR's repository on GitHub. It has no shell, web or access to your files, because the text of a PR can't be trusted.
 - It uses your Claude Code login and `~/.claude/CLAUDE.md`, and your default model and reasoning unless you pick others. Reviews count towards your usual Claude usage. Your hooks, skills and other MCP servers are off.
+- The app runs on your machine, but the diff and any files Claude reads go to the model provider your Claude Code uses, as in any Claude Code session.
 - If the PR gets new commits and you refresh the diff, a running review is stopped, since its line numbers may be wrong.
 
 ## Agent API
