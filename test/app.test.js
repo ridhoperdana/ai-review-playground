@@ -189,9 +189,10 @@ test('other websites cannot reach the API', async () => {
 });
 
 test('Claude reviews through its two tools and its drafts wait for you', async () => {
-  assert.deepEqual((await human('GET', '/api/claude')).data, { status: 'ready', version: '9.9.9', problem: null });
+  const { status, version, problem } = (await human('GET', '/api/claude')).data;
+  assert.deepEqual([status, version, problem], ['ready', '9.9.9', null]);
   const id = await open();
-  assert.equal((await human('POST', `/api/sessions/${id}/claude`)).status, 200);
+  assert.equal((await human('POST', `/api/sessions/${id}/claude`, {})).status, 200);
   const run = await claudeRun(id, (r) => r.state !== 'running');
   assert.deepEqual([run.state, run.added], ['done', 1]);
   assert.deepEqual((await comments(id)).map((c) => [c.author, c.status, c.body]), [['Claude', 'pending', 'from claude']]);
@@ -207,10 +208,29 @@ test('Claude reviews through its two tools and its drafts wait for you', async (
   assert.match(reads[3], /There is no "nope.js"/);
 });
 
+test('Claude runs with the model and effort you pick, or its own defaults', async (t) => {
+  process.env.CLAUDE_CODE_EFFORT_LEVEL = 'low';
+  t.after(() => delete process.env.CLAUDE_CODE_EFFORT_LEVEL);
+  const id = await open();
+  const start = (choice) => human('POST', `/api/sessions/${id}/claude`, choice);
+  const { models, efforts } = (await human('GET', '/api/claude')).data;
+  for (const [choice, expected] of [
+    [{ model: '', effort: '' }, [null, null, 'low']],
+    [{ model: models[0], effort: '' }, [models[0], null, 'low']],
+    [{ model: models[1], effort: efforts[2] }, [models[1], efforts[2], null]],
+  ]) {
+    assert.equal((await start(choice)).status, 200);
+    const run = await claudeRun(id, (r) => r.state !== 'running');
+    assert.deepEqual(JSON.parse(run.message).choice, expected);
+  }
+  assert.equal((await start({ model: '--help' })).status, 400);
+  assert.equal((await start({ effort: 'huge' })).status, 400);
+});
+
 test('rules.md is optional, and is sent to Claude and other agents as it is now', async () => {
   const id = await open();
   const prompts = async () => {
-    await human('POST', `/api/sessions/${id}/claude`);
+    await human('POST', `/api/sessions/${id}/claude`, {});
     const run = await claudeRun(id, (r) => r.state !== 'running');
     return [JSON.parse(run.message).prompt, (await agent('GET', `/api/sessions/${id}/prompt`)).data];
   };
@@ -228,7 +248,7 @@ test('rules.md is optional, and is sent to Claude and other agents as it is now'
 test('a running review can be stopped, and new commits stop it too', async () => {
   process.env.FAKE_CLAUDE = 'hang';
   const id = await open();
-  const start = () => human('POST', `/api/sessions/${id}/claude`);
+  const start = () => human('POST', `/api/sessions/${id}/claude`, {});
   await start();
   await claudeRun(id, (r) => r.added === 1);
   assert.equal((await start()).status, 409, 'one review at a time');
@@ -251,14 +271,14 @@ test('says why Claude could not review', async () => {
   const id = await open();
   for (const [mode, message] of [['limit', /usage limit/], ['crash', /boom/], ['offline', /could not connect back/]]) {
     process.env.FAKE_CLAUDE = mode;
-    await human('POST', `/api/sessions/${id}/claude`);
+    await human('POST', `/api/sessions/${id}/claude`, {});
     const run = await claudeRun(id, (r) => r.state !== 'running');
     assert.equal(run.state, 'failed', mode);
     assert.match(run.message, message);
   }
 
   process.env.FAKE_CLAUDE = 'signed-out';
-  const refused = await human('POST', `/api/sessions/${id}/claude`);
+  const refused = await human('POST', `/api/sessions/${id}/claude`, {});
   assert.equal(refused.status, 409);
   assert.match(refused.data.error, /claude auth login/);
 

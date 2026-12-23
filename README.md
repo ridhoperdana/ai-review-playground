@@ -17,7 +17,7 @@ For AI reviews you need [Claude Code](https://claude.com/claude-code), signed in
 ## Use
 
 1. Paste a PR link and open it.
-2. Click **Review with Claude**. Drafts show up in the page as Claude finds them, and you can stop it at any time.
+2. Click **Review with Claude**. The menu next to it picks the model and how much reasoning it uses, and your browser remembers the choice. Drafts show up in the page as Claude finds them, and you can stop it at any time.
 3. Go through the drafts: `n` / `p` next and previous, `a` approve, `x` reject, `e` edit. Click a line number to write your own comment, and shift-click another to cover a range.
 4. **Submit to GitHub** posts the approved comments as one review, then deletes the session.
 
@@ -42,7 +42,7 @@ Only the file in this folder counts. A `rules.md` inside the PR's repository is 
 The app starts your installed `claude` in the background and gives it the diff. It is a much smaller take on [claude-agent-acp](https://github.com/agentclientprotocol/claude-agent-acp), with no SDK or other dependencies.
 
 - Claude gets two tools, served by this app over MCP: add draft comments, and read files from the PR's repository on GitHub. It has no shell, web or access to your files, because the text of a PR can't be trusted.
-- It uses your Claude Code login, default model and `~/.claude/CLAUDE.md`. Reviews count towards your usual Claude usage. Your hooks, skills and other MCP servers are off.
+- It uses your Claude Code login and `~/.claude/CLAUDE.md`, and your default model and reasoning unless you pick others. Reviews count towards your usual Claude usage. Your hooks, skills and other MCP servers are off.
 - If the PR gets new commits and you refresh the diff, a running review is stopped, since its line numbers may be wrong.
 
 ## Agent API

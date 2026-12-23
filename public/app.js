@@ -192,8 +192,9 @@ async function renderReview(id) {
   const nextButton = h('button', { onclick: () => step(1) }, 'Next draft', h('kbd', {}, 'n'));
   const submitButton = h('button', { className: 'primary', onclick: openSubmit }, 'Submit to GitHub');
   const claudeButton = h('button', { onclick: toggleClaude, disabled: true }, 'Review with Claude');
+  const claudeOptions = createClaudeOptions();
   const claudePanel = h('div', { className: 'claude', role: 'status' });
-  Object.assign(review, { claudeButton, claudePanel, status, nextButton, submitButton, lost: h('section', { className: 'lost', hidden: true }) });
+  Object.assign(review, { claudeButton, claudeOptions, claudePanel, status, nextButton, submitButton, lost: h('section', { className: 'lost', hidden: true }) });
 
   const nav = h('nav', { className: 'files', 'aria-label': 'Changed files' }, h('h2', {}, plural(files.length, 'file')));
   const diffs = h('div', { className: 'diffs' });
@@ -212,7 +213,7 @@ async function renderReview(id) {
         h('a', { href: pr.url, target: '_blank', rel: 'noopener', className: 'muted' }, `${ref.owner}/${ref.repo} #${ref.number}`)),
       status,
       h('div', { className: 'actions' },
-        claudeButton, nextButton, submitButton)),
+        h('div', { className: 'split' }, claudeButton, claudeOptions.button, claudeOptions.menu), nextButton, submitButton)),
     h('div', { className: 'layout' },
       nav,
       h('main', {},
@@ -530,6 +531,53 @@ const hasUnsavedText = () => [...document.querySelectorAll('.editor textarea')].
 
 // ---------- header actions ----------
 
+const EFFORT_NAMES = { xhigh: 'Extra high' };
+const optionName = (value) => EFFORT_NAMES[value] ?? value[0].toUpperCase() + value.slice(1);
+
+/** The menu next to "Review with Claude". Choices are remembered in this browser; '' leaves it to Claude Code. */
+function createClaudeOptions() {
+  const select = (name) => h('select', {
+    id: `claude-${name}`,
+    onchange: (e) => { localStorage.setItem(`claude-${name}`, e.target.value); label(); },
+  }, h('option', { value: '' }, 'Default'));
+  const model = select('model');
+  const effort = select('effort');
+  const button = h('button', { popovertarget: 'claude-options', disabled: true });
+  const menu = h('div', {
+    id: 'claude-options', className: 'menu', popover: 'auto',
+    onbeforetoggle: (e) => {
+      if (e.newState !== 'open') return;
+      const { bottom, right } = button.getBoundingClientRect();
+      menu.style.top = `${bottom + 6}px`;
+      menu.style.right = `${Math.max(8, document.documentElement.clientWidth - right)}px`;
+    },
+  },
+  h('label', { htmlFor: model.id }, 'Model'), model,
+  h('label', { htmlFor: effort.id }, 'Reasoning'), effort,
+  h('p', { className: 'muted' }, 'Default uses your Claude Code settings.'));
+
+  function label() {
+    const chosen = [model, effort].filter((s) => s.value).map((s) => s.selectedOptions[0].text).join(' · ') || 'Default';
+    button.replaceChildren(chosen, h('span', { className: 'chevron' }));
+    button.setAttribute('aria-label', `Model and reasoning: ${chosen}`);
+  }
+  label();
+
+  return {
+    button, menu,
+    choice: () => ({ model: model.value, effort: effort.value }),
+    fill({ models = [], efforts = [] }) {
+      for (const [el, values] of [[model, models], [effort, efforts]]) {
+        if (el.options.length > 1) continue;
+        el.append(...values.map((value) => h('option', { value }, optionName(value))));
+        const saved = localStorage.getItem(el.id);
+        if (values.includes(saved)) el.value = saved;
+      }
+      label();
+    },
+  };
+}
+
 /** Looks for the installed Claude Code CLI, so the page can say whether it is ready. */
 async function connectClaude() {
   const target = review;
@@ -538,14 +586,16 @@ async function connectClaude() {
   } catch (err) {
     target.claude = { problem: err.message };
   }
+  target.claudeOptions.fill(target.claude);
   if (review === target) drawClaude();
 }
 
 function drawClaude() {
-  const { claude, run, claudeBusy, claudeButton, claudePanel } = review;
+  const { claude, run, claudeBusy, claudeButton, claudeOptions, claudePanel } = review;
   const running = run?.state === 'running';
   claudeButton.textContent = running ? 'Stop Claude' : 'Review with Claude';
   claudeButton.disabled = Boolean(claudeBusy || (!running && (!claude || claude.problem)));
+  claudeOptions.button.disabled = running || claudeButton.disabled;
 
   const drafts = run && plural(run.added, 'draft');
   let kind = 'ready';
@@ -567,7 +617,9 @@ async function toggleClaude() {
   target.claudeBusy = true; // polling redraws the button, so disabling it here is not enough
   drawClaude();
   await attempt(null, async () => {
-    await api(target.run?.state === 'running' ? 'DELETE' : 'POST', `/sessions/${target.id}/claude`);
+    const path = `/sessions/${target.id}/claude`;
+    if (target.run?.state === 'running') await api('DELETE', path);
+    else await api('POST', path, target.claudeOptions.choice());
     await pull();
   });
   target.claudeBusy = false;
@@ -661,7 +713,7 @@ addEventListener('beforeunload', (e) => { if (hasUnsavedText()) e.preventDefault
 
 addEventListener('keydown', (e) => {
   if (!review || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
-  if (e.target.closest('input, textarea')) return;
+  if (e.target.closest('input, textarea, select')) return;
   const current = review.comments.find((c) => c.id === review.currentId);
   const card = current && review.cards.get(current.id);
   const actions = {
