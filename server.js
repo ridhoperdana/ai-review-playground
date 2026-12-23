@@ -12,6 +12,7 @@ const app = createApp({
   store: openStore(dbPath),
   github: createGitHub({ baseUrl: process.env.GITHUB_API_URL }),
   claude,
+  rulesPath: fileURLToPath(new URL('./rules.md', import.meta.url)),
 });
 
 // Don't leave Claude running, and using tokens, after the server is gone.

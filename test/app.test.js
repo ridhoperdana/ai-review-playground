@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { request as rawRequest } from 'node:http';
-import { afterEach, beforeEach, test } from 'node:test';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, afterEach, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../lib/app.js';
 import { createClaude } from '../lib/claude.js';
@@ -12,17 +15,20 @@ import { startFakeGitHub } from './fake-github.js';
 const PR = 'https://github.com/octo/demo/pull/7';
 const FILE = 'src/total.js';
 const FAKE_CLAUDE = fileURLToPath(new URL('./fake-claude.js', import.meta.url));
+const TEMP = mkdtempSync(join(tmpdir(), 'ai-review-'));
+const RULES = join(TEMP, 'rules.md');
 let gh, app, base, claude;
 
 beforeEach(async () => {
   gh = await startFakeGitHub();
   await startApp(FAKE_CLAUDE);
 });
-afterEach(() => { claude.stopAll(); app.close(); gh.close(); delete process.env.FAKE_CLAUDE; });
+afterEach(() => { claude.stopAll(); app.close(); gh.close(); delete process.env.FAKE_CLAUDE; rmSync(RULES, { force: true }); });
+after(() => rmSync(TEMP, { recursive: true }));
 
 async function startApp(command) {
   claude = createClaude({ command });
-  app = createApp({ store: openStore(':memory:'), github: createGitHub({ baseUrl: gh.url, getToken: async () => 'test' }), claude });
+  app = createApp({ store: openStore(':memory:'), github: createGitHub({ baseUrl: gh.url, getToken: async () => 'test' }), claude, rulesPath: RULES });
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${app.address().port}`;
 }
@@ -199,6 +205,24 @@ test('Claude reviews through its two tools and its drafts wait for you', async (
   assert.equal(reads[1], 'src/\nlogo.png');
   assert.match(reads[2], /must not contain/);
   assert.match(reads[3], /There is no "nope.js"/);
+});
+
+test('rules.md is optional, and is sent to Claude and other agents as it is now', async () => {
+  const id = await open();
+  const prompts = async () => {
+    await human('POST', `/api/sessions/${id}/claude`);
+    const run = await claudeRun(id, (r) => r.state !== 'running');
+    return [JSON.parse(run.message).prompt, (await agent('GET', `/api/sessions/${id}/prompt`)).data];
+  };
+  for (const prompt of await prompts()) assert.doesNotMatch(prompt, /my_rules|undefined/);
+
+  for (const rules of ['- Flag missing tests', '- Only security']) {
+    writeFileSync(RULES, `\n${rules}\n`);
+    for (const prompt of await prompts()) assert.ok(prompt.includes(`<my_rules>\n${rules}\n</my_rules>`));
+  }
+
+  writeFileSync(RULES, ' \n');
+  for (const prompt of await prompts()) assert.doesNotMatch(prompt, /my_rules/);
 });
 
 test('a running review can be stopped, and new commits stop it too', async () => {
