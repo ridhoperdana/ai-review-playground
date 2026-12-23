@@ -54,9 +54,9 @@ To review with Claude inside the app you also need [Claude Code](https://claude.
 
    ![Writing your own comment on two lines of the diff](docs/own-comment.png)
 
-4. **Submit to GitHub.** Choose to comment, approve or request changes. The approved comments are posted as one review, and the session is deleted.
+4. **Submit to GitHub.** Pick the GitHub account to **post as**, then choose to comment, approve or request changes. The approved comments are posted as one review, and the session is deleted.
 
-   ![Submit dialog with a summary, a choice of verdict and a warning about undecided drafts](docs/submit.png)
+   ![Submit dialog with the account to post as, a summary, a choice of verdict and a warning about undecided drafts](docs/submit.png)
 
 | Key | Action |
 | --- | --- |
@@ -109,6 +109,7 @@ Approving, editing, deleting and submitting need the page's `Origin` header, so 
 
 ## Good to know
 
+- **Post as** lists every account you added with `gh auth login`, and the owner of `GITHUB_TOKEN` if you set one. Your browser remembers the choice. An email is shown next to accounts that have a public one, to help you tell them apart: GitHub itself shows only the username on comments. PRs are always loaded with the default account, and the account you post as needs access to the repo too.
 - GitHub only accepts line comments on lines shown in the diff. Drafts anywhere else are refused with the list of allowed lines.
 - If the PR gets new commits, submitting is blocked until you click **Refresh diff**. Comments move with their code. If the code is gone, the comment is set aside and can't be posted.
 - Sessions live in `data/reviews.db` (SQLite). Set `PORT` or `DB_PATH` to change the defaults.

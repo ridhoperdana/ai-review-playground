@@ -15,10 +15,18 @@ const PATCH = [
   '\\ No newline at end of file',
 ].join('\n');
 
+/** Who owns each token. */
+const USERS = {
+  test: { login: 'reviewer', email: null },
+  'test-again': { login: 'reviewer', email: null },
+  work: { login: 'reviewer-work', email: 'reviewer@work.example' },
+};
+
 /** Stands in for api.github.com so tests never post anywhere real. */
 export async function startFakeGitHub() {
   const state = {
     reviews: [],
+    postedAs: [],
     failReview: null,
     pull: {
       html_url: 'https://github.com/octo/demo/pull/7', title: 'Fix totals', body: 'Fixes `total`.', user: { login: 'someone' },
@@ -33,7 +41,8 @@ export async function startFakeGitHub() {
   const server = createServer(async (req, res) => {
     const send = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
     const { pathname, searchParams } = new URL(req.url, 'http://x');
-    if (pathname === '/user') return send(200, { login: 'reviewer' });
+    const user = USERS[req.headers.authorization?.replace('Bearer ', '')];
+    if (pathname === '/user') return user ? send(200, user) : send(401, { message: 'Bad credentials' });
     if (pathname === '/repos/octo/demo/pulls/7') return send(200, state.pull);
     if (pathname === '/repos/octo/demo/pulls/7/files') {
       const page = Number(searchParams.get('page'));
@@ -48,6 +57,7 @@ export async function startFakeGitHub() {
       for await (const chunk of req) raw += chunk;
       if (state.failReview) return send(422, state.failReview);
       state.reviews.push(JSON.parse(raw));
+      state.postedAs.push(user?.login);
       return send(200, { html_url: 'https://github.com/octo/demo/pull/7#pullrequestreview-1' });
     }
     send(404, { message: 'Not Found' });

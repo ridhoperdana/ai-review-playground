@@ -686,13 +686,40 @@ function openSubmit() {
   const { id, session, comments } = review;
   const pending = comments.filter((c) => c.status === 'pending').length;
   const approved = comments.filter((c) => c.status === 'approved').length;
-  const { isMine } = session.pr;
   const option = (value, label, hint) => h('label', { className: 'option' },
-    h('input', { type: 'radio', name: 'event', value, checked: value === 'COMMENT', disabled: isMine && value !== 'COMMENT' }),
+    h('input', { type: 'radio', name: 'event', value, checked: value === 'COMMENT' }),
     h('span', {}, h('strong', {}, label), h('span', { className: 'muted' }, hint)));
   const summary = h('textarea', { id: 'summary', rows: 4 });
   const error = h('p', { className: 'form-error', role: 'alert' });
-  const submit = h('button', { className: 'primary', type: 'submit' }, approved ? `Submit ${plural(approved, 'comment')}` : 'Submit review');
+  const submit = h('button', { className: 'primary', type: 'submit', disabled: true }, approved ? `Submit ${plural(approved, 'comment')}` : 'Submit review');
+  const account = h('select', {
+    id: 'account', disabled: true,
+    onchange: () => { remembered.set('account', account.value); syncVerdicts(); },
+  }, h('option', { value: '' }, 'Loading your accounts…'));
+  const ownPr = h('p', { className: 'muted', hidden: true }, 'This account opened the PR, so GitHub only allows comments.');
+
+  const syncVerdicts = () => {
+    const isMine = account.value === session.pr.author;
+    ownPr.hidden = !isMine;
+    for (const radio of dialog.querySelectorAll('[name="event"]')) {
+      radio.disabled = isMine && radio.value !== 'COMMENT';
+      if (isMine) radio.checked = radio.value === 'COMMENT';
+    }
+  };
+
+  const loadAccounts = async () => {
+    try {
+      const accounts = await api('GET', '/accounts');
+      account.replaceChildren(...accounts.map(({ login, email }) => h('option', { value: login }, email ? `${login} (${email})` : login)));
+      const last = remembered.get('account');
+      if (accounts.some((a) => a.login === last)) account.value = last;
+      account.disabled = submit.disabled = false;
+      syncVerdicts();
+    } catch (err) {
+      account.replaceChildren(h('option', { value: '' }, 'No account available'));
+      error.textContent = err.message;
+    }
+  };
 
   const dialog = h('dialog', { onclose: () => dialog.remove() },
     h('form', {
@@ -702,7 +729,7 @@ function openSubmit() {
         error.textContent = '';
         submit.disabled = true;
         try {
-          const result = await api('POST', `/sessions/${id}/submit`, { event, body: summary.value, headSha: session.headSha });
+          const result = await api('POST', `/sessions/${id}/submit`, { event, body: summary.value, headSha: session.headSha, account: account.value });
           dialog.close();
           navigate('/', true, { text: `Review submitted with ${plural(result.posted, 'comment')}.`, url: result.url });
         } catch (err) {
@@ -712,20 +739,22 @@ function openSubmit() {
       },
     },
     h('h2', {}, 'Submit to GitHub'),
-    h('p', {}, `${plural(approved, 'approved comment')} will be posted to ${session.ref.owner}/${session.ref.repo} #${session.ref.number} under your name.`),
+    h('p', {}, `${plural(approved, 'approved comment')} will be posted to ${session.ref.owner}/${session.ref.repo} #${session.ref.number}.`),
     review.run?.state === 'running' && h('p', { className: 'notice warn' }, 'Claude is still reviewing. Submitting stops it.'),
     pending > 0 && h('p', { className: 'notice warn' }, `${plural(pending, 'draft')} you haven't decided on will not be posted, and will be deleted with this session.`),
+    h('label', { htmlFor: 'account' }, 'Post as'), account,
     h('label', { htmlFor: 'summary' }, 'Summary (optional unless you request changes)'), summary,
     h('fieldset', {}, h('legend', {}, 'Verdict'),
       option('COMMENT', 'Comment', 'Feedback only'),
       option('APPROVE', 'Approve', 'Ready to merge'),
       option('REQUEST_CHANGES', 'Request changes', 'Must be fixed before merging')),
-    isMine && h('p', { className: 'muted' }, 'This is your own PR, so GitHub only allows comments.'),
+    ownPr,
     error,
     h('div', { className: 'card-actions' }, submit, h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'))));
   document.body.append(dialog);
   dialog.showModal();
   summary.focus();
+  loadAccounts();
 }
 
 // ---------- navigation and wiring ----------

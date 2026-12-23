@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { request as rawRequest } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { after, afterEach, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../lib/app.js';
 import { createClaude } from '../lib/claude.js';
-import { createGitHub, parsePullUrl } from '../lib/github.js';
+import { createGitHub, findCliTokens, parsePullUrl } from '../lib/github.js';
 import { numberLines } from '../lib/mcp.js';
 import { openStore } from '../lib/store.js';
 import { startFakeGitHub } from './fake-github.js';
@@ -28,7 +28,7 @@ after(() => rmSync(TEMP, { recursive: true }));
 
 async function startApp(command) {
   claude = createClaude({ command });
-  app = createApp({ store: openStore(':memory:'), github: createGitHub({ baseUrl: gh.url, getToken: async () => 'test' }), claude, rulesPath: RULES });
+  app = createApp({ store: openStore(':memory:'), github: createGitHub({ baseUrl: gh.url, getToken: async () => 'test', getOtherTokens: async () => ['test-again', 'expired', 'work'] }), claude, rulesPath: RULES });
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${app.address().port}`;
 }
@@ -173,6 +173,56 @@ test('a review GitHub refuses keeps the session and shows the reason', async () 
   assert.equal(status, 422);
   assert.match(data.error, /Can not approve your own pull request/);
   assert.equal((await comments(id)).length, 1);
+});
+
+test('lists the accounts you can post as, without their tokens', async () => {
+  const { data } = await human('GET', '/api/accounts');
+  assert.deepEqual(data, [{ login: 'reviewer', email: null }, { login: 'reviewer-work', email: 'reviewer@work.example' }]);
+});
+
+test('posts as the chosen account, and never falls back to another one', async () => {
+  const submit = async (account) => {
+    const id = await open();
+    return human('POST', `/api/sessions/${id}/submit`, { event: 'COMMENT', body: 'hi', headSha: 'sha1', account });
+  };
+  for (const unknown of ['stranger', '', null]) {
+    const { status, data } = await submit(unknown);
+    assert.equal(status, 400);
+    assert.match(data.error, /not signed in/);
+  }
+  assert.deepEqual(gh.state.postedAs, []);
+  assert.equal((await submit('reviewer-work')).status, 200);
+  assert.equal((await submit('reviewer')).status, 200);
+  assert.equal((await submit(undefined)).status, 200);
+  assert.deepEqual(gh.state.postedAs, ['reviewer-work', 'reviewer', 'reviewer']);
+});
+
+test('finds every GitHub CLI account, even if one of them is broken', async () => {
+  const bin = join(TEMP, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh
+[ -n "$GITHUB_TOKEN$GH_TOKEN" ] && exit 9
+if [ "$2" = status ]; then
+  echo 'github.com'
+  echo '  ✓ Logged in to github.com account me (keyring)'
+  echo '  X Failed to log in to github.com account broken (keyring)'
+  echo '  ✓ Logged in to github.com account me-work (/home/me/.config/gh/hosts.yml)'
+  exit 1
+fi
+[ "$2 $3" = 'token --user' ] && echo "token-of-$4"
+`, { mode: 0o755 });
+  const { PATH, GITHUB_TOKEN } = process.env;
+  try {
+    process.env.PATH = bin + delimiter + PATH;
+    process.env.GITHUB_TOKEN = 'from-env';
+    assert.deepEqual(await findCliTokens(), ['token-of-me', 'token-of-me-work']);
+    process.env.PATH = join(TEMP, 'empty');
+    assert.deepEqual(await findCliTokens(), [], 'no gh installed');
+  } finally {
+    process.env.PATH = PATH;
+    if (GITHUB_TOKEN === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = GITHUB_TOKEN;
+  }
 });
 
 test('loads every page of files', async () => {
