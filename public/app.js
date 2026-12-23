@@ -74,6 +74,12 @@ function renderBody(text) {
   return out;
 }
 
+/** Browsers can block storage. Then choices still work, but are not remembered. */
+const remembered = {
+  get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+  set(key, value) { try { localStorage.setItem(key, value); } catch { /* not remembered */ } },
+};
+
 // ---------- syntax highlighting ----------
 
 function languageOf(path) {
@@ -112,6 +118,9 @@ function highlightHunk(hunk, language) {
 
 // ---------- home ----------
 
+/** Who reviews: 'claude' runs inside this app, 'external' is any agent you paste the prompt into. */
+let reviewer = remembered.get('reviewer') === 'external' ? 'external' : 'claude';
+
 async function renderHome(notice) {
   document.title = 'AI review playground';
   const input = h('input', {
@@ -120,6 +129,13 @@ async function renderHome(notice) {
   });
   const button = h('button', { className: 'primary', type: 'submit' }, 'Open PR');
   const list = h('section', { className: 'sessions' });
+  const reviewerSelect = h('select', {
+    id: 'reviewer',
+    onchange: (e) => { reviewer = e.target.value; remembered.set('reviewer', reviewer); },
+  },
+  h('option', { value: 'claude' }, 'Claude Code, directly in this app'),
+  h('option', { value: 'external' }, 'External agent, using a copied prompt'));
+  reviewerSelect.value = reviewer;
 
   const form = h('form', {
     className: 'open-form',
@@ -130,7 +146,8 @@ async function renderHome(notice) {
         () => (button.textContent = 'Open PR'),
       );
     },
-  }, h('label', { htmlFor: 'pr-url' }, 'GitHub pull request link'), h('div', { className: 'open-row' }, input, button));
+  }, h('label', { htmlFor: 'pr-url' }, 'GitHub pull request link'), h('div', { className: 'open-row' }, input, button),
+  h('div', { className: 'reviewer-row' }, h('label', { htmlFor: 'reviewer' }, 'Review with'), reviewerSelect));
 
   app.replaceChildren(
     h('main', { className: 'home' },
@@ -193,8 +210,10 @@ async function renderReview(id) {
   const submitButton = h('button', { className: 'primary', onclick: openSubmit }, 'Submit to GitHub');
   const claudeButton = h('button', { onclick: toggleClaude, disabled: true }, 'Review with Claude');
   const claudeOptions = createClaudeOptions();
+  const claudeControls = h('div', { className: 'split' }, claudeButton, claudeOptions.button, claudeOptions.menu);
+  const copyButton = h('button', { onclick: copyPrompt, hidden: reviewer !== 'external' }, 'Copy prompt');
   const claudePanel = h('div', { className: 'claude', role: 'status' });
-  Object.assign(review, { claudeButton, claudeOptions, claudePanel, status, nextButton, submitButton, lost: h('section', { className: 'lost', hidden: true }) });
+  Object.assign(review, { claudeButton, claudeOptions, claudeControls, claudePanel, status, nextButton, submitButton, lost: h('section', { className: 'lost', hidden: true }) });
 
   const nav = h('nav', { className: 'files', 'aria-label': 'Changed files' }, h('h2', {}, plural(files.length, 'file')));
   const diffs = h('div', { className: 'diffs' });
@@ -213,7 +232,7 @@ async function renderReview(id) {
         h('a', { href: pr.url, target: '_blank', rel: 'noopener', className: 'muted' }, `${ref.owner}/${ref.repo} #${ref.number}`)),
       status,
       h('div', { className: 'actions' },
-        h('div', { className: 'split' }, claudeButton, claudeOptions.button, claudeOptions.menu), nextButton, submitButton)),
+        copyButton, claudeControls, nextButton, submitButton)),
     h('div', { className: 'layout' },
       nav,
       h('main', {},
@@ -229,7 +248,7 @@ async function renderReview(id) {
   );
   syncComments();
   drawClaude();
-  connectClaude();
+  if (reviewer === 'claude') connectClaude();
   attempt(null, pull); // a review may already be running
 }
 
@@ -540,12 +559,6 @@ function modelName(model) {
   return `${capitalize(kind)} ${version.join('.') || '(latest)'}`;
 }
 
-/** Browsers can block storage. Then choices still work, but are not remembered. */
-const remembered = {
-  get(key) { try { return localStorage.getItem(key); } catch { return null; } },
-  set(key, value) { try { localStorage.setItem(key, value); } catch { /* not remembered */ } },
-};
-
 /** The menu next to "Review with Claude". Choices are remembered in this browser; '' leaves it to Claude Code. */
 function createClaudeOptions() {
   const select = (name) => h('select', {
@@ -590,6 +603,19 @@ function createClaudeOptions() {
   };
 }
 
+async function copyPrompt(e) {
+  const { id } = review;
+  await attempt(e.currentTarget, async () => {
+    const text = await api('GET', `/sessions/${id}/prompt`);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      throw new Error(`The browser blocked copying. Open /api/sessions/${id}/prompt to copy it yourself.`);
+    }
+    toast('Prompt copied. Paste it into your agent.');
+  });
+}
+
 /** Looks for the installed Claude Code CLI, so the page can say whether it is ready. */
 async function connectClaude() {
   const target = review;
@@ -603,8 +629,10 @@ async function connectClaude() {
 }
 
 function drawClaude() {
-  const { claude, run, claudeBusy, claudeButton, claudeOptions, claudePanel } = review;
+  const { claude, run, claudeBusy, claudeButton, claudeOptions, claudeControls, claudePanel } = review;
   const running = run?.state === 'running';
+  const external = reviewer === 'external' && !running; // a Claude review that is still running can always be stopped
+  claudeControls.hidden = external;
   claudeButton.textContent = running ? 'Stop Claude' : 'Review with Claude';
   claudeButton.disabled = Boolean(claudeBusy || (!running && (!claude || claude.problem)));
   claudeOptions.button.disabled = running || claudeButton.disabled;
@@ -614,6 +642,7 @@ function drawClaude() {
   let kind = 'ready';
   let text = `Claude Code ${claude?.version ?? ''} connected`;
   if (running) [kind, text] = ['running', `Claude is reviewing, ${drafts} so far. ${run.activity}…`];
+  else if (external) [kind, text] = ['', 'Copy the prompt into any agent that can run `curl` on this machine. Its drafts show up here.'];
   else if (!claude) [kind, text] = ['', 'Connecting to Claude Code…'];
   else if (claude.problem) [kind, text] = ['failed', claude.problem];
   else if (run?.state === 'done') text = `Claude finished and added ${drafts}. ${run.message}`;
