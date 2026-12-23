@@ -62,6 +62,8 @@ textarea { resize: vertical; min-height: 84px; display: block; }
 .lede { color: var(--muted); font-size: 16px; margin-top: -12px; }
 .open-form label { display: block; font-weight: 600; margin-bottom: 6px; }
 .open-row { display: flex; gap: 8px; }
+.open-form .reviewer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.open-form .reviewer-row label { margin: 0; }
 .open-row input { font-size: 15px; min-width: 0; }
 .sessions h2 { font-size: 14px; margin: 16px 0 8px; }
 .sessions ul { list-style: none; padding: 0; border-top: 1px solid var(--line); }
