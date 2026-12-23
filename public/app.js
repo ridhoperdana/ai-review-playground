@@ -383,14 +383,14 @@ async function pull() {
   const ticket = ++latestPull;
   const data = await api('GET', `/sessions/${target.id}/comments`);
   if (review !== target || ticket !== latestPull) return; // a newer request has fresher data
+  target.run = data.claude;
+  drawClaude();
   if (data.headSha !== target.session.headSha) {
     // Something else refreshed the diff. Reload unless that would lose text.
     if (!hasUnsavedText()) return renderReview(target.id);
     return toast('The diff was refreshed. Save or cancel what you are writing to see the new version.', true);
   }
   target.comments = data.comments;
-  target.run = data.claude;
-  drawClaude();
   syncComments();
 }
 
@@ -542,10 +542,10 @@ async function connectClaude() {
 }
 
 function drawClaude() {
-  const { claude, run, claudeButton, claudePanel } = review;
+  const { claude, run, claudeBusy, claudeButton, claudePanel } = review;
   const running = run?.state === 'running';
   claudeButton.textContent = running ? 'Stop Claude' : 'Review with Claude';
-  claudeButton.disabled = !running && (!claude || Boolean(claude.problem));
+  claudeButton.disabled = Boolean(claudeBusy || (!running && (!claude || claude.problem)));
 
   const drafts = run && plural(run.added, 'draft');
   let kind = 'ready';
@@ -563,12 +563,15 @@ function drawClaude() {
 }
 
 async function toggleClaude() {
-  const { id, run, claudeButton } = review;
-  await attempt(claudeButton, async () => {
-    await api(run?.state === 'running' ? 'DELETE' : 'POST', `/sessions/${id}/claude`);
+  const target = review;
+  target.claudeBusy = true; // polling redraws the button, so disabling it here is not enough
+  drawClaude();
+  await attempt(null, async () => {
+    await api(target.run?.state === 'running' ? 'DELETE' : 'POST', `/sessions/${target.id}/claude`);
     await pull();
   });
-  if (review) drawClaude();
+  target.claudeBusy = false;
+  if (review === target) drawClaude();
 }
 
 async function refreshDiff(e) {

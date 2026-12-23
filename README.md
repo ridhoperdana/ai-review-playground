@@ -12,7 +12,7 @@ npm start        # http://localhost:4777
 
 Needs Node 22.13 or newer. There is nothing else to install. It uses your `gh` login (`gh auth login`), or `GITHUB_TOKEN` if that is set.
 
-For AI reviews you need [Claude Code](https://claude.com/claude-code), signed in (`claude auth login`). The app finds it on its own. Set `CLAUDE_CODE_EXECUTABLE` if it is somewhere unusual.
+For AI reviews you need [Claude Code](https://claude.com/claude-code), signed in (`claude auth login`). The app finds it on its own. Set `CLAUDE_CODE_EXECUTABLE` if it is somewhere unusual (on Windows, point it at `claude.exe`, not `claude.cmd`).
 
 ## Use
 

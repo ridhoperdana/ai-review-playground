@@ -241,6 +241,12 @@ test('says why Claude could not review', async () => {
   app.close();
   await startApp('/nowhere/claude');
   assert.equal((await human('GET', '/api/claude')).data.status, 'missing');
+
+  app.close();
+  await startApp(fileURLToPath(new URL('./fake-github.js', import.meta.url))); // exists, but is not executable
+  const broken = (await human('GET', '/api/claude')).data;
+  assert.equal(broken.status, 'broken');
+  assert.match(broken.problem, /could not start: .*EACCES/);
 });
 
 test('the MCP endpoint only works for a running review', async () => {
@@ -248,9 +254,10 @@ test('the MCP endpoint only works for a running review', async () => {
   assert.equal((await agent('GET', '/mcp/made-up')).status, 405);
 });
 
-test('long files are cut with a note on how to continue', () => {
+test('long files and long lines are never cut silently', () => {
   const text = Array.from({ length: 5000 }, (_, i) => `line ${i + 1} ${'x'.repeat(20)}`).join('\n');
   const next = Number(/start_line (\d+)\)$/.exec(numberLines(text))[1]);
   assert.ok(numberLines(text, next).startsWith(`${next}\tline ${next} `));
   assert.match(numberLines('one\ntwo', 9), /only 2 lines/);
+  assert.match(numberLines('y'.repeat(2500)), /^1\ty{2000} \(line cut, 500 more characters not shown\)\n$/);
 });
