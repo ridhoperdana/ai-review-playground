@@ -99,6 +99,17 @@ textarea { resize: vertical; min-height: 84px; display: block; }
 .state.closed { color: var(--minus); }
 .summary summary { cursor: pointer; font-weight: 500; }
 .summary .prose { margin-top: 8px; padding: 14px 16px; background: var(--surface); border-radius: 6px; max-height: 50vh; overflow: auto; }
+.claude { display: flex; gap: 8px; color: var(--muted); }
+.claude::before { content: ''; flex: none; width: 8px; height: 8px; margin-top: 7px; border-radius: 50%; background: var(--line); }
+.claude.ready::before { background: var(--blue); }
+.claude.running { color: var(--ink); }
+.claude.running::before { background: var(--amber-edge); }
+.claude.failed { color: var(--minus); }
+.claude.failed::before { background: var(--minus); }
+@media (prefers-reduced-motion: no-preference) {
+  .claude.running::before { animation: pulse 1.4s ease-in-out infinite; }
+}
+@keyframes pulse { 50% { opacity: .25; } }
 .lost { display: grid; gap: 10px; }
 .lost h2 { font-size: 15px; }
 

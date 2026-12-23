@@ -1,22 +1,31 @@
 import assert from 'node:assert/strict';
 import { request as rawRequest } from 'node:http';
 import { afterEach, beforeEach, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createApp } from '../lib/app.js';
+import { createClaude } from '../lib/claude.js';
 import { createGitHub, parsePullUrl } from '../lib/github.js';
+import { numberLines } from '../lib/mcp.js';
 import { openStore } from '../lib/store.js';
 import { startFakeGitHub } from './fake-github.js';
 
 const PR = 'https://github.com/octo/demo/pull/7';
 const FILE = 'src/total.js';
-let gh, app, base;
+const FAKE_CLAUDE = fileURLToPath(new URL('./fake-claude.js', import.meta.url));
+let gh, app, base, claude;
 
 beforeEach(async () => {
   gh = await startFakeGitHub();
-  app = createApp({ store: openStore(':memory:'), github: createGitHub({ baseUrl: gh.url, getToken: async () => 'test' }) });
+  await startApp(FAKE_CLAUDE);
+});
+afterEach(() => { claude.stopAll(); app.close(); gh.close(); delete process.env.FAKE_CLAUDE; });
+
+async function startApp(command) {
+  claude = createClaude({ command });
+  app = createApp({ store: openStore(':memory:'), github: createGitHub({ baseUrl: gh.url, getToken: async () => 'test' }), claude });
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${app.address().port}`;
-});
-afterEach(() => { app.close(); gh.close(); });
+}
 
 async function call(method, path, body, headers = {}) {
   const res = await fetch(base + path, {
@@ -31,6 +40,16 @@ const agent = (method, path, body) => call(method, path, body);
 const human = (method, path, body) => call(method, path, body, { Origin: base });
 const open = async () => (await human('POST', '/api/sessions', { url: PR })).data.id;
 const comments = async (id) => (await agent('GET', `/api/sessions/${id}/comments`)).data.comments;
+
+/** Waits until Claude's run on this session matches, then returns it. */
+async function claudeRun(id, matches) {
+  for (let i = 0; i < 200; i++) {
+    const run = (await agent('GET', `/api/sessions/${id}/comments`)).data.claude;
+    if (run && matches(run)) return run;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error('Claude never got there');
+}
 
 test('parses PR links and rejects everything else', () => {
   const ref = { owner: 'octo', repo: 'demo.js', number: 7 };
@@ -91,6 +110,8 @@ test('agents cannot approve, delete or submit', async () => {
     ['DELETE', `/comments/${data.ids[0]}`],
     ['DELETE', ''],
     ['POST', '/submit', { event: 'APPROVE', headSha: 'sha1' }],
+    ['POST', '/claude'],
+    ['DELETE', '/claude'],
   ]) {
     assert.equal((await agent(method, `/api/sessions/${id}${path}`, body)).status, 403, `${method} ${path}`);
   }
@@ -159,4 +180,77 @@ test('other websites cannot reach the API', async () => {
     rawRequest(`${base}/api/sessions`, { headers: { Host: 'evil.example' } }, (res) => { res.resume(); resolve(res.statusCode); }).end();
   });
   assert.equal(status, 403);
+});
+
+test('Claude reviews through its two tools and its drafts wait for you', async () => {
+  assert.deepEqual((await human('GET', '/api/claude')).data, { status: 'ready', version: '9.9.9', problem: null });
+  const id = await open();
+  assert.equal((await human('POST', `/api/sessions/${id}/claude`)).status, 200);
+  const run = await claudeRun(id, (r) => r.state !== 'running');
+  assert.deepEqual([run.state, run.added], ['done', 1]);
+  assert.deepEqual((await comments(id)).map((c) => [c.author, c.status, c.body]), [['Claude', 'pending', 'from claude']]);
+
+  const { sawDiff, tools, bad, reads } = JSON.parse(run.message);
+  assert.equal(sawDiff, true);
+  assert.equal(tools, '', 'no built-in tools such as Bash');
+  assert.equal(bad.isError, true);
+  assert.match(bad.content[0].text, /Commentable RIGHT lines: 1-5, 21-22/);
+  assert.equal(reads[0], '1\t// at sha1\n2\tfunction total() {}\n');
+  assert.equal(reads[1], 'src/\nlogo.png');
+  assert.match(reads[2], /must not contain/);
+  assert.match(reads[3], /There is no "nope.js"/);
+});
+
+test('a running review can be stopped, and new commits stop it too', async () => {
+  process.env.FAKE_CLAUDE = 'hang';
+  const id = await open();
+  const start = () => human('POST', `/api/sessions/${id}/claude`);
+  await start();
+  await claudeRun(id, (r) => r.added === 1);
+  assert.equal((await start()).status, 409, 'one review at a time');
+  await human('DELETE', `/api/sessions/${id}/claude`);
+  assert.equal((await claudeRun(id, () => true)).state, 'stopped');
+  assert.equal((await comments(id)).length, 1, 'drafts it already added are kept');
+
+  await start();
+  await claudeRun(id, (r) => r.added === 1);
+  await open();
+  assert.equal((await claudeRun(id, () => true)).state, 'running', 'a refresh without new commits changes nothing');
+  gh.state.pull.head.sha = 'sha2';
+  await open();
+  const run = await claudeRun(id, () => true);
+  assert.equal(run.state, 'stopped');
+  assert.match(run.message, /new commits/);
+});
+
+test('says why Claude could not review', async () => {
+  const id = await open();
+  for (const [mode, message] of [['limit', /usage limit/], ['crash', /boom/], ['offline', /could not connect back/]]) {
+    process.env.FAKE_CLAUDE = mode;
+    await human('POST', `/api/sessions/${id}/claude`);
+    const run = await claudeRun(id, (r) => r.state !== 'running');
+    assert.equal(run.state, 'failed', mode);
+    assert.match(run.message, message);
+  }
+
+  process.env.FAKE_CLAUDE = 'signed-out';
+  const refused = await human('POST', `/api/sessions/${id}/claude`);
+  assert.equal(refused.status, 409);
+  assert.match(refused.data.error, /claude auth login/);
+
+  app.close();
+  await startApp('/nowhere/claude');
+  assert.equal((await human('GET', '/api/claude')).data.status, 'missing');
+});
+
+test('the MCP endpoint only works for a running review', async () => {
+  assert.equal((await agent('POST', '/mcp/made-up', { jsonrpc: '2.0', id: 1, method: 'tools/list' })).status, 404);
+  assert.equal((await agent('GET', '/mcp/made-up')).status, 405);
+});
+
+test('long files are cut with a note on how to continue', () => {
+  const text = Array.from({ length: 5000 }, (_, i) => `line ${i + 1} ${'x'.repeat(20)}`).join('\n');
+  const next = Number(/start_line (\d+)\)$/.exec(numberLines(text))[1]);
+  assert.ok(numberLines(text, next).startsWith(`${next}\tline ${next} `));
+  assert.match(numberLines('one\ntwo', 9), /only 2 lines/);
 });

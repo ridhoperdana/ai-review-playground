@@ -191,7 +191,9 @@ async function renderReview(id) {
   const status = h('div', { className: 'triage-status' });
   const nextButton = h('button', { onclick: () => step(1) }, 'Next draft', h('kbd', {}, 'n'));
   const submitButton = h('button', { className: 'primary', onclick: openSubmit }, 'Submit to GitHub');
-  Object.assign(review, { status, nextButton, submitButton, lost: h('section', { className: 'lost', hidden: true }) });
+  const claudeButton = h('button', { onclick: toggleClaude, disabled: true }, 'Review with Claude');
+  const claudePanel = h('div', { className: 'claude', role: 'status' });
+  Object.assign(review, { claudeButton, claudePanel, status, nextButton, submitButton, lost: h('section', { className: 'lost', hidden: true }) });
 
   const nav = h('nav', { className: 'files', 'aria-label': 'Changed files' }, h('h2', {}, plural(files.length, 'file')));
   const diffs = h('div', { className: 'diffs' });
@@ -210,8 +212,7 @@ async function renderReview(id) {
         h('a', { href: pr.url, target: '_blank', rel: 'noopener', className: 'muted' }, `${ref.owner}/${ref.repo} #${ref.number}`)),
       status,
       h('div', { className: 'actions' },
-        h('button', { onclick: copyPrompt }, 'Copy agent prompt'),
-        nextButton, submitButton)),
+        claudeButton, nextButton, submitButton)),
     h('div', { className: 'layout' },
       nav,
       h('main', {},
@@ -223,9 +224,12 @@ async function renderReview(id) {
             h('button', { className: 'quiet', onclick: refreshDiff }, 'Refresh diff')),
           pr.body.trim() && h('details', {}, h('summary', {}, 'Description'), h('div', { className: 'prose' }, renderBody(pr.body))),
           pr.changedFiles > files.length && h('p', { className: 'notice warn' }, `GitHub only returned ${files.length} of the ${pr.changedFiles} changed files. The rest can't be reviewed here.`)),
-        review.lost, diffs)),
+        claudePanel, review.lost, diffs)),
   );
   syncComments();
+  drawClaude();
+  connectClaude();
+  attempt(null, pull); // a review may already be running
 }
 
 function createFile(file, index) {
@@ -385,6 +389,8 @@ async function pull() {
     return toast('The diff was refreshed. Save or cancel what you are writing to see the new version.', true);
   }
   target.comments = data.comments;
+  target.run = data.claude;
+  drawClaude();
   syncComments();
 }
 
@@ -524,16 +530,45 @@ const hasUnsavedText = () => [...document.querySelectorAll('.editor textarea')].
 
 // ---------- header actions ----------
 
-async function copyPrompt(e) {
-  await attempt(e.currentTarget, async () => {
-    const text = await api('GET', `/sessions/${review.id}/prompt`);
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      throw new Error(`The browser blocked copying. Open /api/sessions/${review.id}/prompt to copy it yourself.`);
-    }
-    toast('Prompt copied. Paste it into your agent.');
+/** Looks for the installed Claude Code CLI, so the page can say whether it is ready. */
+async function connectClaude() {
+  const target = review;
+  try {
+    target.claude = await api('GET', '/claude');
+  } catch (err) {
+    target.claude = { problem: err.message };
+  }
+  if (review === target) drawClaude();
+}
+
+function drawClaude() {
+  const { claude, run, claudeButton, claudePanel } = review;
+  const running = run?.state === 'running';
+  claudeButton.textContent = running ? 'Stop Claude' : 'Review with Claude';
+  claudeButton.disabled = !running && (!claude || Boolean(claude.problem));
+
+  const drafts = run && plural(run.added, 'draft');
+  let kind = 'ready';
+  let text = `Claude Code ${claude?.version ?? ''} connected`;
+  if (running) [kind, text] = ['running', `Claude is reviewing, ${drafts} so far. ${run.activity}…`];
+  else if (!claude) [kind, text] = ['', 'Connecting to Claude Code…'];
+  else if (claude.problem) [kind, text] = ['failed', claude.problem];
+  else if (run?.state === 'done') text = `Claude finished and added ${drafts}. ${run.message}`;
+  else if (run?.state === 'stopped') [kind, text] = ['', `Claude was stopped after adding ${drafts}. ${run.message}`];
+  else if (run?.state === 'failed') [kind, text] = ['failed', `Claude could not finish. ${run.message}`];
+  claudePanel.className = `claude ${kind}`;
+  if (review.claudeText === text) return; // so screen readers only announce changes
+  review.claudeText = text;
+  claudePanel.replaceChildren(h('div', { className: 'prose' }, renderBody(text)));
+}
+
+async function toggleClaude() {
+  const { id, run, claudeButton } = review;
+  await attempt(claudeButton, async () => {
+    await api(run?.state === 'running' ? 'DELETE' : 'POST', `/sessions/${id}/claude`);
+    await pull();
   });
+  if (review) drawClaude();
 }
 
 async function refreshDiff(e) {
@@ -581,6 +616,7 @@ function openSubmit() {
     },
     h('h2', {}, 'Submit to GitHub'),
     h('p', {}, `${plural(approved, 'approved comment')} will be posted to ${session.ref.owner}/${session.ref.repo} #${session.ref.number} under your name.`),
+    review.run?.state === 'running' && h('p', { className: 'notice warn' }, 'Claude is still reviewing. Submitting stops it.'),
     pending > 0 && h('p', { className: 'notice warn' }, `${plural(pending, 'draft')} you haven't decided on will not be posted, and will be deleted with this session.`),
     h('label', { htmlFor: 'summary' }, 'Summary (optional unless you request changes)'), summary,
     h('fieldset', {}, h('legend', {}, 'Verdict'),
@@ -636,6 +672,9 @@ addEventListener('keydown', (e) => {
   e.preventDefault();
   if (!e.repeat) actions[e.key]();
 });
+
+// You may have just installed Claude Code or signed in from a terminal.
+addEventListener('focus', () => { if (review?.claude?.problem) connectClaude(); });
 
 // Agents post drafts while the page is open, so keep looking for new ones.
 setInterval(async () => {

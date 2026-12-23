@@ -39,6 +39,10 @@ export async function startFakeGitHub() {
       const page = Number(searchParams.get('page'));
       return send(200, state.files.slice((page - 1) * 100, page * 100));
     }
+    if (pathname === '/repos/octo/demo/contents/src/total.js') {
+      return send(200, { type: 'file', encoding: 'base64', content: Buffer.from(`// at ${searchParams.get('ref')}\nfunction total() {}`).toString('base64') });
+    }
+    if (pathname === '/repos/octo/demo/contents/') return send(200, [{ type: 'dir', path: 'src' }, { type: 'file', path: 'logo.png' }]);
     if (pathname === '/repos/octo/demo/pulls/7/reviews' && req.method === 'POST') {
       let raw = '';
       for await (const chunk of req) raw += chunk;
