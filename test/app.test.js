@@ -116,7 +116,6 @@ test('agents cannot approve, delete or submit', async () => {
     ['DELETE', `/comments/${data.ids[0]}`],
     ['DELETE', ''],
     ['POST', '/submit', { event: 'APPROVE', headSha: 'sha1' }],
-    ['POST', '/claude'],
     ['DELETE', '/claude'],
   ]) {
     assert.equal((await agent(method, `/api/sessions/${id}${path}`, body)).status, 403, `${method} ${path}`);
@@ -206,6 +205,39 @@ test('Claude reviews through its two tools and its drafts wait for you', async (
   assert.equal(reads[1], 'src/\nlogo.png');
   assert.match(reads[2], /must not contain/);
   assert.match(reads[3], /There is no "nope.js"/);
+});
+
+test('an agent can start a Claude review and wait for it, but its drafts still need you', async () => {
+  const id = await open();
+  assert.equal((await agent('POST', `/api/sessions/${id}/claude`, {})).status, 200);
+  assert.equal((await claudeRun(id, (r) => r.state !== 'running')).state, 'done');
+  assert.deepEqual((await comments(id)).map((c) => [c.author, c.status]), [['Claude', 'pending']]);
+});
+
+test('a second review is asked to check whether the earlier comments were fixed', async () => {
+  const id = await open();
+  const review = async () => {
+    await agent('POST', `/api/sessions/${id}/claude`, {});
+    const { prompt } = JSON.parse((await claudeRun(id, (r) => r.state !== 'running')).message);
+    return { prompt, existing: JSON.parse(prompt.match(/<existing_comments>\n(.*)\n<\/existing_comments>/s)[1]) };
+  };
+  const first = await review();
+  assert.deepEqual(first.existing, []);
+  assert.doesNotMatch(first.prompt, /still applies/);
+
+  await human('POST', `/api/sessions/${id}/comments`, { path: FILE, line: 22, body: 'not touched' });
+  gh.state.pull.head.sha = 'sha2';
+  gh.state.files[0].patch = gh.state.files[0].patch.replace('+  let sum = 0;', '+  let sum = 1;');
+  await open();
+  const second = await review();
+  assert.deepEqual(
+    second.existing.map((c) => [c.body, c.outdated, c.code]),
+    [['from claude', true, '  let sum = 0;'], ['not touched', false, 'const b = 3;']],
+  );
+  assert.match(second.prompt, /still applies/);
+
+  for (const { id: comment } of await comments(id)) await human('PATCH', `/api/sessions/${id}/comments/${comment}`, { status: 'rejected' });
+  assert.doesNotMatch((await review()).prompt, /still applies/, 'rejected comments are not checked again');
 });
 
 test('Claude runs with the model and effort you pick, or its own defaults', async (t) => {
