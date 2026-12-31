@@ -104,8 +104,18 @@ curl -s localhost:4777/api/sessions/1/prompt                 # full instructions
 | `GET /api/sessions/:id/diff` | Diff as text, with side and line number on every row |
 | `GET /api/sessions/:id/comments` | Existing comments and their status |
 | `POST /api/sessions/:id/comments` | Add drafts, always as "to review" |
+| `POST /api/sessions/:id/claude` | Start a review by Claude Code. Send `{}`, or pick a `model` and `effort` |
 
-Approving, editing, deleting and submitting need the page's `Origin` header, so agents following the API can't do them. This prevents accidents. It is not a security boundary: a program on your machine could fake the header, or use your `gh` login directly.
+An agent can also have Claude review a PR, for example one it wrote itself, and then judge the drafts:
+
+```sh
+curl -s -X POST localhost:4777/api/sessions/1/claude -H 'Content-Type: application/json' -d '{}'
+curl -s localhost:4777/api/sessions/1/comments               # repeat until claude.state is no longer "running"
+```
+
+These reviews count towards your Claude usage too. After new commits, open the PR again and start another review: Claude then also checks whether the earlier comments were fixed.
+
+Approving, editing, deleting, submitting and stopping Claude need the page's `Origin` header, so agents following the API can't do them. This prevents accidents. It is not a security boundary: a program on your machine could fake the header, or use your `gh` login directly.
 
 ## Good to know
 
